@@ -1,6 +1,6 @@
 # Fugacity
 
-**Agent Flight Recorder: tamper-evident records of what AI agents actually do.**
+**Agent Flight Recorder: tamper evident records of what AI agents actually do.**
 
 > Status: early development. This release reserves the package name. It has no functionality yet.
 
