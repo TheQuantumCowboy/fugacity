@@ -1,0 +1,18 @@
+# Python's compiled cache files, rebuilt automatically
+__pycache__/
+*.pyc
+
+# Test and build output
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Local virtual environments
+.venv/
+venv/
+
+# Editor and OS clutter
+.vscode/
+Thumbs.db
+.DS_Store

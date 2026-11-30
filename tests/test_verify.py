@@ -368,3 +368,62 @@ def test_cli_with_declared_profile(path, tmp_path, capsys):
 def test_cli_missing_file(tmp_path, capsys):
     assert main(["verify", str(tmp_path / "nope.jsonl")]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+# -- expected head hash ----------------------------------------------------------------------------
+
+
+def head_of(path):
+    return event_hash(load(path)[-1])
+
+
+def test_report_shows_head_hash(path):
+    report = verify_file(path)
+    assert report.head_hash == head_of(path)
+    assert f"Head hash: {report.head_hash}" in format_report(report)
+
+
+def test_matching_expected_head_passes(path):
+    report = verify_file(path, expected_head=head_of(path))
+    assert status(report) == ALL_PASS
+    assert "ends at the expected head hash" in format_report(report)
+
+
+def test_consistent_rewrite_is_caught_only_by_expected_head(path):
+    saved_head = head_of(path)
+    records = load(path)
+    acceptance = find(records, "commitment", kind="acceptance")
+    records[acceptance]["payload"]["terms"]["condition_grade"] = "C"
+    save(path, rechain(records))
+    assert status(verify_file(path)) == ALL_PASS  # looks perfect on its own
+    report = verify_file(path, expected_head=saved_head)
+    assert status(report)[3] == "fail"
+    assert "the file was changed after the session ended" in format_report(report)
+
+
+def test_cut_short_file_is_caught_by_expected_head(path):
+    saved_head = head_of(path)
+    save(path, load(path)[:-1])
+    assert status(verify_file(path, expected_head=saved_head))[3] == "fail"
+
+
+def test_expected_head_must_be_a_hash(path):
+    with pytest.raises(ValueError):
+        verify_file(path, expected_head="abc")
+
+
+def test_cli_expect_head(path, capsys):
+    assert main(["verify", str(path), "--expect-head", head_of(path)]) == 0
+    assert main(["verify", str(path), "--expect-head", "sha256:" + "0" * 64]) == 1
+    assert main(["verify", str(path), "--expect-head", "nonsense"]) == 2
+    assert "--expect-head must look like" in capsys.readouterr().err
+
+
+def test_head_hash_matches_recorder(tmp_path):
+    p = tmp_path / "s.jsonl"
+    profile = make_profile()
+    expires = format_timestamp(datetime.now(timezone.utc) + timedelta(hours=1))
+    with Recorder.start(p, profile=profile, principal_id="p",
+                        authorization=Authorization("x", Amount("1.00", "USD"), expires, "x")) as rec:
+        pass
+    assert verify_file(p).head_hash == rec.head_hash

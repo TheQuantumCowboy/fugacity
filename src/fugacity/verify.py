@@ -15,17 +15,24 @@ checks from 3.04, reporting pass or fail for each:
   7. Profile: the profile in session.start matches its own hash and the
      session record, and, if given, the separately declared profile.
 
+The report also prints the head hash: the hash of the file's last line,
+which seals everything before it. Save it somewhere other than the file
+when a session ends (Recorder.head_hash). Passing it back later as
+expected_head (or --expect-head on the command line) makes check 3 also
+confirm the file still ends at exactly that hash.
+
 Checks 4 (signatures) and 5 (anchors) are not part of v0.1 and are listed
 as "not run".
 
 What this can and cannot catch: any edit to a line breaks the chain from
-that point on, unless the editor recomputes every hash after it. A complete
-rewrite of the file, or a change to the final event with its hashes
-recomputed, needs signatures or external anchoring to detect; both are
-planned after v0.1. Keeping a copy of the head hash elsewhere also works.
+that point on, unless the editor recomputes every hash after it. A complete,
+consistent rewrite of the file can only be caught with something held
+outside the file: the expected head hash in v0.1, and signatures and
+external anchoring after v0.1.
 
-Use from Python:   report = verify_file("session.jsonl"); print(format_report(report))
-Use from a shell:  fugacity verify session.jsonl
+Use from Python:   report = verify_file("session.jsonl", expected_head="sha256:...")
+                   print(format_report(report))
+Use from a shell:  fugacity verify session.jsonl --expect-head sha256:...
 """
 
 from __future__ import annotations
@@ -102,6 +109,7 @@ class Report:
     event_count: int
     checks: list
     warnings: list = field(default_factory=list)
+    head_hash: str | None = None  # hash of the last line, or None if it cannot be computed
 
     @property
     def passed(self) -> bool:
@@ -126,6 +134,8 @@ def format_report(report: Report) -> str:
             lines.append(f"         ... and {len(c.problems) - MAX_PROBLEMS_SHOWN} more")
     for warning in report.warnings:
         lines.append(f"  warning: {warning}")
+    if report.head_hash:
+        lines.append(f"Head hash: {report.head_hash}")
     lines.append("Result: " + ("PASS" if report.passed else "FAIL"))
     return "\n".join(lines)
 
@@ -175,16 +185,21 @@ def _read_records(path) -> tuple:
 # ---------------------------------------------------------------------------
 
 
-def verify_file(path, declared_profile: Profile | None = None) -> Report:
+def verify_file(path, declared_profile: Profile | None = None, expected_head: str | None = None) -> Report:
     """Run every v0.1 check on a session file and return a Report.
 
     declared_profile, if given, is the profile the deployer declared
     separately (1.05.A); check 7 then also confirms the session used it.
+
+    expected_head, if given, is the head hash saved when the session ended;
+    check 3 then also confirms the file still ends at exactly that hash.
     """
+    if expected_head is not None and not is_hash(expected_head):
+        raise ValueError("expected_head must look like sha256:<64 hex>")
     records, read_problems = _read_records(path)
     if not records:
         failed = CheckResult(1, "Schema", "fail", read_problems or ["the file is empty"])
-        rest = [CheckResult(n, name, "not run", note="no records to check")
+        rest =[CheckResult(n, name, "not run", note="no records to check")
                 for n, name in ((2, "Sequence"), (3, "Hash chain"), (6, "Limit checks"), (7, "Profile"))]
         return Report(str(path), None, 0, [failed, *rest, *_not_in_v01()])
 
@@ -194,17 +209,18 @@ def verify_file(path, declared_profile: Profile | None = None) -> Report:
 
     profile, profile_problem = _profile_from_events(events)
 
+    chain, head_hash = _check_hash_chain(session, events, expected_head)
     checks = [
         _check_schema(session_line, session, events, read_problems, warnings),
         _check_sequence(events),
-        _check_hash_chain(session, events),
+        chain,
         *_not_in_v01(),
         _check_limits(session, events, profile, profile_problem),
         _check_profile(session, profile, profile_problem, declared_profile),
     ]
     checks.sort(key=lambda c: c.number)
     session_id = session.get("session_id") if isinstance(session, dict) else None
-    return Report(str(path), session_id, len(events), checks, warnings)
+    return Report(str(path), session_id, len(events), checks, warnings, head_hash)
 
 
 def _not_in_v01() -> list:
@@ -371,7 +387,8 @@ def _check_sequence(events) -> CheckResult:
 # -- 3. Hash chain --------------------------------------------------------------------
 
 
-def _check_hash_chain(session, events) -> CheckResult:
+def _check_hash_chain(session, events, expected_head) -> tuple:
+    """Returns (CheckResult, head hash or None)."""
     problems = []
     try:
         previous = hash_object(session)
@@ -398,7 +415,17 @@ def _check_hash_chain(session, events) -> CheckResult:
         except FormatError as exc:
             problems.append(f"line {line}: event cannot be hashed ({exc})")
             previous = None
-    return CheckResult(3, "Hash chain", "fail" if problems else "pass", problems)
+
+    # A line that couldn't be hashed leaves the head unknown.
+    head = previous if (not events or isinstance(events[-1][1], dict)) else None
+    note = ""
+    if expected_head is not None:
+        if head != expected_head:
+            problems.append(f"the file ends at head hash {head}, but the saved head hash is {expected_head} "
+                            "(the file was changed after the session ended)")
+        else:
+            note = "ends at the expected head hash"
+    return CheckResult(3, "Hash chain", "fail" if problems else "pass", problems, note), head
 
 
 # -- 6. Limit checks before commitments and payments ------------------------------------
