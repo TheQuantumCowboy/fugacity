@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fugacity"
+version = "0.0.1"
+description = "Agent Flight Recorder: tamper-evident records of AI agent actions (early development)"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "Cody Hickerson" }]
+keywords = ["ai", "agents", "audit", "logging", "tamper-evident", "insurance"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: System :: Logging",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fugacity"]
