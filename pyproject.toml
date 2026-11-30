@@ -19,5 +19,12 @@ classifiers = [
     "Topic :: System :: Logging",
 ]
 
+[project.scripts]
+fugacity = "fugacity.cli:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/fugacity"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
